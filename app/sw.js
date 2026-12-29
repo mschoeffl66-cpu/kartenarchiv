@@ -10,7 +10,7 @@ self.addEventListener('fetch', e => {
     const c = await caches.open(heavy ? HEAVY : V);
     const hit = await c.match(e.request, { ignoreSearch: true });
     if (heavy && hit) return hit; // Texterkennung: einmal laden, dann offline
-    try { const r = await fetch(e.request); if (r.ok) e.waitUntil(c.put(e.request, r.clone())); return r; } // Rest: immer aktuell, offline aus dem Cache
+    try { const r = await (heavy ? fetch(e.request) : fetch(e.request.url, { cache: 'no-cache' })); if (r.ok) e.waitUntil(c.put(e.request, r.clone())); return r; } // Rest: immer aktuell, offline aus dem Cache
     catch (err) { if (hit) return hit; throw err; }
   })());
 });

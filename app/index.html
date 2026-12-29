@@ -21,6 +21,12 @@
       <div id="start"><p>Lege die Karte in den Rahmen. Name und Fußzeile müssen scharf sein.</p><button id="cam" class="main">Kamera starten</button></div>
       <p id="status" role="status"></p>
     </div>
+    <div id="stack" hidden>
+      <div class="stackhead"><p><b id="sn"></b><small id="sv"></small></p><button id="commit" class="main">Alle zur Sammlung</button></div>
+      <p id="scheck" class="warn small"></p>
+      <ul id="slist"></ul>
+      <div class="stackfoot"><label>Ordner für alle (optional)<input id="sfolder" type="text" maxlength="60" autocomplete="off"></label><button id="sclear" class="danger">Stapel verwerfen</button></div>
+    </div>
     <div class="bar">
       <button id="snap" disabled>Jetzt lesen</button>
       <label class="btn">Foto wählen<input id="file" type="file" accept="image/*"></label>

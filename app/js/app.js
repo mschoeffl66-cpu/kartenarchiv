@@ -136,18 +136,63 @@ async function readOnce(src, rect) {
   busy = true; status('Karte wird gelesen …');
   try {
     const r = await identify(src, rect, true);
-    if (r?.card) { status(''); seen = r.card.id; await found(r, true); }
+    if (r?.card) { status(''); seen = r.card.id; await found(r); }
     else { status('Nicht sicher erkannt. Wähle unten einen Vorschlag oder tippe den Namen.'); $('q').value = r?.guess ?? r?.text ?? ''; suggest(); }
   } catch (e) { status(e.message); console.error(e); }
   busy = false;
 }
-async function found(r, manual) {
+async function found(r) {
   navigator.vibrate?.(60); $('frame').classList.add('hit'); setTimeout(() => $('frame').classList.remove('hit'), 900);
-  if ($('serial').checked && !manual && r.exact) {
-    const fin = r.card.finishes.includes('nonfoil') ? 'nonfoil' : r.card.finishes[0];
-    const undo = await add(r.card, { finish: fin, lang: r.lang, cond: 'NM', qty: 1 });
-    status(`${r.card.name} hinzugefügt`); toast(`${r.card.name} (${r.card.set.toUpperCase()}) · ${eur(price(toItem(r.card, { finish: fin })))}`, 'Rückgängig', undo);
-  } else openAdd(r);
+  if ($('serial').checked) { await stackAdd(r); status(`${r.card.name} liegt im Stapel. Nächste Karte einlegen.`); }
+  else openAdd(r);
+}
+
+// ---------- Stapel (Serienscan) ----------
+// Gescannte Karten warten hier, bis sie gemeinsam übernommen werden. Bleibt nach einem Neustart erhalten.
+let stack = [];
+const sameEntry = (a, b) => a.card.id === b.card.id && ['finish', 'lang', 'cond', 'folder', 'buy'].every(k => (a[k] ?? '') === (b[k] ?? ''));
+const saveStack = () => { renderStack(); return db.set('stack', stack); };
+function stackPut(e) {
+  const old = stack.find(x => sameEntry(x, e));
+  if (old) { old.qty += e.qty; old.check &&= e.check; stack = [old, ...stack.filter(x => x !== old)]; } else stack.unshift(e);
+}
+function stackAdd(r) {
+  const finish = r.card.finishes.includes('nonfoil') ? 'nonfoil' : r.card.finishes[0];
+  stackPut({ uid: crypto.randomUUID(), card: r.card, finish, lang: r.lang ?? 'en', cond: 'NM', qty: 1, buy: null, folder: '', check: !r.exact });
+  return saveStack();
+}
+const stackItem = e => toItem(e.card, { finish: e.finish, lang: e.lang, cond: e.cond, qty: e.qty, buy: e.buy, folder: e.folder });
+function renderStack() {
+  const n = stack.reduce((s, e) => s + e.qty, 0), open = stack.filter(e => e.check).length;
+  $('stack').hidden = !n; if (!n) return;
+  $('sn').textContent = `${n} ${n === 1 ? 'Karte' : 'Karten'} im Stapel`;
+  $('sv').textContent = eur(stack.reduce((s, e) => s + (price(stackItem(e)) ?? 0) * e.qty, 0));
+  $('scheck').textContent = open ? `Bei ${open} ${open === 1 ? 'Eintrag' : 'Einträgen'} ist die Edition unsicher. Zum Ändern antippen.` : '';
+  $('slist').innerHTML = stack.map(e => {
+    const i = stackItem(e);
+    return `<li><button class="row" data-uid="${e.uid}"><img src="${esc(i.thumb)}" alt=""><span><b>${esc(i.name)}</b><small>${esc(i.set.toUpperCase())} ${esc(i.nr)} · ${esc(i.lang.toUpperCase())}${i.finish !== 'nonfoil' ? ' · ' + esc(FIN[i.finish]) : ''}</small>${e.check ? '<small class="warn">Edition prüfen</small>' : ''}</span><span class="r">${eur(price(i))}</span></button><span class="qty"><button data-uid="${e.uid}" data-d="-1" aria-label="${esc(i.name)}: eine weniger">−</button>${e.qty}<button data-uid="${e.uid}" data-d="1" aria-label="${esc(i.name)}: eine mehr">+</button></span></li>`;
+  }).join('');
+}
+async function stackCommit() {
+  if (!stack.length) return;
+  const batch = stack, folder = $('sfolder').value.trim(), before = new Map(cards.map(c => [c.key, { ...c }]));
+  stack = []; renderStack(); // sofort leeren, damit ein Doppeltipp nichts doppelt übernimmt
+  const touched = new Set(batch.map(e => merge({ ...stackItem(e), folder: e.folder || folder })));
+  const restore = () => { cards = [...before.values()]; stack = [...batch, ...stack]; };
+  try { await db.putCards([...touched]); } catch (e) { restore(); renderStack(); changed(); return toast('Speichern fehlgeschlagen. Der Stapel ist noch da.'); }
+  await saveStack(); $('sfolder').value = ''; navigator.storage?.persist?.(); changed();
+  const n = batch.reduce((s, e) => s + e.qty, 0), keys = [...touched].map(c => c.key);
+  toast(`${n} ${n === 1 ? 'Karte' : 'Karten'} zur Sammlung hinzugefügt`, 'Rückgängig', async () => {
+    for (const k of keys) { cards = cards.filter(c => c.key !== k); if (before.has(k)) { cards.push(before.get(k)); await db.putCards([before.get(k)]); } else await db.delCard(k); }
+    stack = [...batch, ...stack]; $('sfolder').value = folder; await saveStack(); changed();
+  });
+}
+function stackEdit(e) {
+  openAdd({ card: e.card, lang: e.lang, exact: !e.check }, {
+    label: 'Übernehmen', drop: 'Entfernen', keep: { finish: e.finish, lang: e.lang, cond: e.cond, qty: e.qty, buy: e.buy, folder: e.folder },
+    save: (card, o) => { stack = stack.filter(x => x !== e); stackPut({ ...e, ...o, card, check: false }); return saveStack(); },
+    remove: () => { stack = stack.filter(x => x !== e); return saveStack(); },
+  });
 }
 
 // ---------- Sammlung ----------
@@ -200,21 +245,23 @@ const fields = i => `
   <datalist id="folders">${[...new Set(cards.map(c => c.folder).filter(Boolean))].map(f => `<option value="${esc(f)}">`).join('')}</datalist>`;
 const readForm = f => ({ finish: f.finish.value, cond: f.cond.value, lang: f.lang.value, qty: Math.max(1, Math.round(+f.qty.value || 1)), buy: f.buy.value === '' ? null : +f.buy.value, folder: f.folder.value.trim() });
 
-async function openAdd(r) {
+async function openAdd(r, mode) { // mode: Bearbeiten eines Stapel-Eintrags
   const s = $('sheet'); let card = r.card, prints = r.prints ?? [r.card], check = !r.exact;
-  let keep = { finish: '', lang: r.lang ?? 'en', cond: 'NM', qty: 1, buy: null, folder: await db.get('folder') ?? '' };
+  let keep = mode?.keep ?? { finish: '', lang: r.lang ?? 'en', cond: 'NM', qty: 1, buy: null, folder: await db.get('folder') ?? '' };
   const draw = () => {
     if (!card.finishes.includes(keep.finish)) keep.finish = card.finishes[0];
     const i = toItem(card, keep);
     s.innerHTML = `<div class="card"><img src="${esc(i.img)}" alt=""><div><h2>${esc(i.name)}</h2><p class="sub">${esc(i.setName)} · Nr. ${esc(i.nr)}</p><div id="pb">${priceBox(i)}</div>${check ? '<p class="warn">Edition bitte prüfen</p>' : ''}${cmLink(i)}</div></div>
       <form><label class="wide">Edition<select name="print">${prints.map(p => `<option value="${esc(p.id)}"${p.id === card.id ? ' selected' : ''}>${esc(p.set_name)} (${esc(p.set.toUpperCase())}) Nr. ${esc(p.collector_number)} · ${eur(p.prices.eur ? +p.prices.eur : p.prices.eur_foil ? +p.prices.eur_foil : null)}</option>`).join('')}</select></label>${fields(i)}
-      <div class="acts"><button class="main">Zur Sammlung</button><button type="button" id="close">Verwerfen</button></div></form>`;
+      <div class="acts"><button class="main">${mode?.label ?? 'Zur Sammlung'}</button>${mode ? `<button type="button" id="del" class="danger">${mode.drop}</button>` : ''}<button type="button" id="close">${mode ? 'Schließen' : 'Verwerfen'}</button></div></form>`;
     const f = s.querySelector('form');
     f.print.onchange = () => { keep = readForm(f); card = prints.find(p => p.id === f.print.value); check = false; draw(); };
     f.finish.onchange = () => { $('pb').innerHTML = priceBox({ ...i, finish: f.finish.value }); };
     $('close').onclick = () => s.close();
+    if (mode) $('del').onclick = () => { s.close(); mode.remove(); };
     f.onsubmit = async e => {
-      e.preventDefault(); const o = readForm(f); s.close(); await db.set('folder', o.folder);
+      e.preventDefault(); const o = readForm(f); s.close(); if (mode) return mode.save(card, o);
+      await db.set('folder', o.folder);
       const undo = await add(card, o); toast(`${card.name} hinzugefügt`, 'Rückgängig', undo);
     };
     s.keepForm = () => { keep = readForm(f); };
@@ -304,7 +351,7 @@ async function pick(b) {
       const list = raw.length ? (await sf.byForeignName(raw, 'de')).sort((x, y) => bestSimilarity(b.dataset.de, sf.printedName(y) ?? '') - bestSimilarity(b.dataset.de, sf.printedName(x) ?? '')) : [];
       prints = list[0] ? await sf.printsOf(list[0]) : []; lang = 'de';
     }
-    if (prints.length) { $('q').value = ''; $('hits').innerHTML = ''; openAdd({ card: bestPrint(prints), prints, lang, exact: prints.length === 1 }); }
+    if (prints.length) { $('q').value = ''; $('hits').innerHTML = ''; found({ card: bestPrint(prints), prints, lang, exact: prints.length === 1 }); }
     else toast('Keine Karte gefunden. Schreibweise prüfen.');
   } catch (e) { toast(e.message); }
   b.disabled = false;
@@ -345,6 +392,13 @@ $('file').onchange = async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
   try { const b = await createImageBitmap(f); await readOnce(b, ocr.centerRect(b.width, b.height)); } catch { toast('Dieses Bild lässt sich nicht öffnen.'); }
 };
+$('commit').onclick = stackCommit;
+$('sclear').onclick = () => { const old = stack; stack = []; saveStack(); toast('Stapel verworfen', 'Rückgängig', () => { stack = [...old, ...stack]; saveStack(); }); };
+$('slist').onclick = ev => {
+  const b = ev.target.closest('[data-uid]'), e = b && stack.find(x => x.uid === b.dataset.uid); if (!e) return;
+  if (!b.dataset.d) return stackEdit(e);
+  e.qty += +b.dataset.d; if (e.qty < 1) stack = stack.filter(x => x !== e); saveStack();
+};
 $('serial').onchange = e => db.set('serial', e.target.checked);
 $('q').oninput = suggest; $('hits').onclick = e => { const b = e.target.closest('button'); if (b) pick(b); };
 for (const id of ['filter', 'color', 'sort']) $(id).addEventListener('input', () => { shown = 60; renderList(); });
@@ -358,7 +412,7 @@ $('wipe').onclick = () => {
 };
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 
-cards = await db.allCards(); $('serial').checked = !!await db.get('serial');
-await loadGuide(); await changed();
+cards = await db.allCards(); $('serial').checked = !!await db.get('serial'); stack = await db.get('stack') ?? [];
+await loadGuide(); renderStack(); await changed();
 base().catch(e => status(e.message)); // Kartennamen im Hintergrund laden
 if (cards.some(c => Date.now() - (c.priceAt ?? 0) > 864e5)) refresh(true);
