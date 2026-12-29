@@ -1,0 +1,20 @@
+{
+  "name": "kartenarchiv",
+  "version": "1.0.0",
+  "description": "Magic-Karten scannen, archivieren, bewerten",
+  "scripts": {
+    "start": "python3 -m http.server 8080 -d app",
+    "vendor": "bash tools/vendor.sh",
+    "prices": "node tools/cardmarket.mjs",
+    "test": "node --test test/unit.test.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "devDependencies": {
+    "@tesseract.js-data/deu": "^1.0.0",
+    "@tesseract.js-data/eng": "^1.0.0",
+    "tesseract.js": "^7.0.0"
+  },
+  "private": true
+}
