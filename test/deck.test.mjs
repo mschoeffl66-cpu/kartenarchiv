@@ -18,6 +18,7 @@ test('Besitz, Kurve, Gruppen, Export', () => {
   const d = { format: 'modern', cards: [C('Bolt', { qty: 3 }), C('Bolt', { qty: 2, board: 'side' }), C('Arbor', { type: 'Land Creature — Dryad', cmc: 0 }), C('Big', { cmc: 9, type: 'Artifact Creature' })] };
   const o = ownership(d, new Map([['Bolt', 4]]));
   assert.equal(o.have, 4); assert.equal(o.need, 7); assert.equal(toList(d, o.miss), '1 Arbor\n1 Big\n1 Bolt');
+  assert.equal(ownership({ cards: [C('Mountain', { qty: 9, type: 'Basic Land — Mountain' })] }, new Map()).have, 9);
   assert.deepEqual(curve(d), [0, 3, 0, 0, 0, 0, 0, 1]);
   assert.deepEqual(grouped(d.cards).map(g => g.name), ['Kreaturen', 'Spontanzauber', 'Länder', 'Sideboard']);
   assert.match(toList(d), /^Deck\n3 Bolt\n1 Arbor\n1 Big\n\nSideboard\n2 Bolt$/);

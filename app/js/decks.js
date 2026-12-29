@@ -70,6 +70,17 @@ async function importList(d, text) {
   else toast(`${many(n, 'Karte', 'Karten')} übernommen`, 'Rückgängig', undo);
 }
 
+// Übernimmt einen Vorschlag des Deckbauers. Eigene Ausgaben haben Vorrang vor der günstigsten.
+export async function adopt(name, format, rows) {
+  const own = new Map(); for (const c of ctx.cards()) if (!own.has(c.name)) own.set(c.name, c.id);
+  const id = r => own.get(r.name) ?? r.id, map = await sf.collection([...new Set(rows.map(id))]);
+  const d = { id: crypto.randomUUID(), name: name.slice(0, 60), format, cards: [], at: Date.now() }, undo = undoable(); let miss = 0;
+  for (const r of rows) { const c = map.get(id(r)); if (c) put(d, entry(c, r.qty, r.board)); else miss += r.qty; }
+  if (!d.cards.length) throw new Error('Scryfall hat keine Karten geliefert. Bitte später noch einmal versuchen.');
+  decks.unshift(d); ctx.tab('mine'); open(d.id); await save();
+  toast(`Deck übernommen${miss ? `, ${miss} Karten nicht gefunden` : ''}`, 'Rückgängig', undo);
+}
+
 // ---------- Dialoge ----------
 const fmtField = v => `<label>Format<select name="format">${opts(FORMATS, v)}</select></label>`;
 export async function create() {
@@ -92,7 +103,7 @@ function editCard(d, c) {
     if (a === 'del') { const undo = undoable(); d.cards = d.cards.filter(x => x !== c); save(); toast(`${c.name} entfernt`, 'Rückgängig', undo); }
   };
 }
-async function copy(text, msg) {
+export async function copy(text, msg) {
   try { await navigator.clipboard.writeText(text); toast(msg); }
   catch { sheet(`<h2>Liste kopieren</h2><textarea rows="12" readonly>${esc(text)}</textarea>`); }
 }
@@ -116,9 +127,9 @@ const tile = d => {
   return `<button class="mframe ${frameOf(colorsOf(d))}" data-deck="${esc(d.id)}"><span class="plate"><b>${esc(d.name)}</b>${d.cards.length ? pips(colorsOf(d)) : ''}</span>${pic(c?.art, 'art')}<span class="plate line"><span>${esc(FORMATS[d.format])}, ${n}${d.format === 'free' ? '' : '/' + R.target(d)}</span><span>${eur(value(d))}</span></span></button>`;
 };
 export function render() {
-  const d = cur(), box = $('deckbox'); $('v-decks').classList.toggle('open', !!d);
+  const d = cur(), box = $('deckbox'); $('dseg').hidden = !!d;
   if (!d) {
-    box.innerHTML = `<header class="head"><h1>Decks</h1><button class="main" id="newdeck">Neues Deck</button></header>` + (decks.length ? `<div class="tiles">${decks.map(tile).join('')}</div>` : '<div class="empty"><p>Noch kein Deck. Lege eines an und fülle es aus deiner Sammlung, über die Suche oder mit einer Deckliste.</p></div>');
+    box.innerHTML = `<header class="head"><h1>Decks</h1><button class="main" id="newdeck">Neues Deck</button></header>` + (decks.length ? `<div class="tiles">${decks.map(tile).join('')}</div>` : '<div class="empty"><p>Noch kein Deck. Lege eines an oder hol dir unter „Vorschläge“ Ideen, die zu deinen Karten passen.</p></div>');
     return;
   }
   const c = coverOf(d), n = R.mainCount(d), own = R.ownership(d, owned()), cost = [...own.miss].reduce((s, [x, k]) => s + (price(x) ?? 0) * k, 0), bad = R.problems(d), cv = R.curve(d), top = Math.max(...cv, 1);

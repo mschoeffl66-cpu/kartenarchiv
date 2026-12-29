@@ -24,6 +24,7 @@ export function curve(d) {
 export function ownership(d, owned) { // owned: Map oracle -> Anzahl in der Sammlung
   const left = new Map(owned), miss = new Map(); let have = 0;
   for (const c of d.cards) {
+    if (/^Basic /.test(c.type ?? '')) { have += c.qty; continue; } // Standardländer gelten als vorhanden
     const h = Math.min(c.qty, left.get(c.oracle) ?? 0); left.set(c.oracle, (left.get(c.oracle) ?? 0) - h); have += h;
     if (h < c.qty) miss.set(c, c.qty - h);
   }

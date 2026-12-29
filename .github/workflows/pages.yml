@@ -14,6 +14,12 @@ jobs:
       - name: Cardmarket-Preisliste laden (bei Ausfall nutzt die App Scryfall)
         run: node tools/cardmarket.mjs
         continue-on-error: true
+      - name: Letzte Decklisten bereithalten
+        uses: actions/cache@v4
+        with: { path: app/data/decks.json, key: 'decks-${{ github.run_id }}', restore-keys: decks- }
+      - name: Veröffentlichte Decklisten aufbereiten (bei Ausfall gilt der letzte Stand)
+        run: node tools/decks.mjs
+        continue-on-error: true
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with: { path: app }

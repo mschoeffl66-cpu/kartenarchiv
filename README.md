@@ -22,6 +22,9 @@ Der Workflow lädt täglich die Cardmarket-Preisliste neu. In öffentlichen Repo
 | Sonst: Namen fehlertolerant zuordnen | Trigramme + Levenshtein | `app/js/match.js` |
 | Preis über die Cardmarket-Produktnummer | offizielle Preisliste | `tools/cardmarket.mjs`, `app/js/prices.js` |
 
+## Deckbauer
+`tools/decks.mjs` bereitet täglich veröffentlichte Listen auf: Turnierdecks der letzten 90 Tage aus [MTG_decklistcache](https://github.com/fbettega/MTG_decklistcache) (GPL-3.0) und Fertigdecks aus [magic-preconstructed-decks-data](https://github.com/taw/magic-preconstructed-decks-data). Spielernamen werden nicht übernommen. Die erzeugte Datei `decks.json` steht wie ihre Quelle unter GPL-3.0. Der Abgleich mit der Sammlung läuft auf dem Gerät (`app/js/suggest.js`).
+
 ## Aufbau
 `app/js/decks.js` (Decks), `deckrules.js` (Regeln und Listen), `model.js` (Datenformat), `ui.js` (Oberfläche). Schrift: Alegreya, OFL.
 

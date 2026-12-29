@@ -4,6 +4,7 @@ import * as ocr from './ocr.js';
 import { NameIndex, norm, bestSimilarity, parseFooter } from './match.js';
 import { toCSV, parseCSV, fromRow } from './csv.js';
 import * as decks from './decks.js';
+import * as builder from './builder.js';
 import { $, esc, eur, many, opts, toast, pips, frameOf, rar, pic, ask, sheet } from './ui.js';
 import { toItem, priceFields, metaFields } from './model.js';
 import { loadGuide, guideDate, details, price } from './prices.js';
@@ -322,7 +323,7 @@ function drawSel() {
 }
 async function toDeck(id) {
   const picked = cards.filter(c => sel.has(c.key));
-  try { await decks.addFromCollection(id, picked); endSel(); decks.open(id); show('decks'); } catch (e) { toast(e.message); }
+  try { await decks.addFromCollection(id, picked); endSel(); deckTab('mine'); decks.open(id); show('decks'); } catch (e) { toast(e.message); }
 }
 const choose = (title, list, extra) => new Promise(done => { // Auswahlliste im Dialog
   const s = sheet(`<h2>${esc(title)}</h2><div class="choices">${list.map((x, i) => `<button data-i="${i}">${esc(x.label)}<small>${esc(x.info ?? '')}</small></button>`).join('')}<button class="main" data-i="new">${esc(extra)}</button><button data-i="x">Abbrechen</button></div>`);
@@ -490,7 +491,7 @@ function show(v) {
 }
 document.querySelector('nav').onclick = e => {
   const v = e.target.closest('button')?.dataset.v; if (!v) return;
-  if (v === 'decks' && !$('v-decks').hidden) decks.open(null); // erneutes Antippen führt zur Übersicht
+  if (v === 'decks' && !$('v-decks').hidden) decks.open(null); else if (v === 'decks' && !$('buildbox').hidden) builder.show(); // erneutes Antippen führt zur Übersicht
   show(v);
 };
 $('shelf').onclick = async e => {
@@ -535,7 +536,14 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catc
 cards = await db.allCards(); folders = await db.get('folders') ?? []; grid = await db.get('grid') ?? true;
 if (cards.some(c => c.key !== keyOf(c))) { cards.forEach(c => c.key = keyOf(c)); await db.replaceCards(cards); } // ältere Schlüssel angleichen
 decks.bind();
-await decks.init({ cards: () => cards, index: () => index, base, pickFor: id => { if (!cards.length) return toast('Die Sammlung ist noch leer.'); show('list'); startSel({ deck: id }); } });
+function deckTab(t) {
+  $('deckbox').hidden = t !== 'mine'; $('buildbox').hidden = t !== 'ideas';
+  $('dseg').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.t === t));
+  if (t === 'ideas') builder.show();
+}
+$('dseg').onclick = e => { const t = e.target.dataset.t; if (t) deckTab(t); };
+await builder.init({ cards: () => cards, show });
+await decks.init({ tab: deckTab, cards: () => cards, index: () => index, base, pickFor: id => { if (!cards.length) return toast('Die Sammlung ist noch leer.'); show('list'); startSel({ deck: id }); } });
 $('serial').checked = !!await db.get('serial'); stack = await db.get('stack') ?? [];
 await loadGuide(); renderStack(); await changed();
 base().catch(e => status(e.message)); // Kartennamen im Hintergrund laden
