@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Kartenarchiv</title>
 <meta name="description" content="Magic-Karten scannen, archivieren und bewerten">
-<meta name="theme-color" content="#17131f">
+<meta name="theme-color" content="#f5f1e8">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
@@ -37,14 +37,20 @@
   </section>
 
   <section id="v-list" hidden>
-    <header class="sum"><h1>Sammlung</h1><strong id="total"></strong><p id="totalsub"></p></header>
+    <div id="hero" class="mframe hero"><div class="plate"><h1 id="ltitle">Sammlung</h1><strong id="total"></strong></div><div id="heroart"></div><div class="plate line"><span id="totalsub"></span></div></div>
+    <p class="credit" id="credit"></p>
+    <div id="shelf" aria-label="Ordner"></div>
+    <div id="ftools" class="bar flat" hidden><button data-a="fill" class="main">Karten einsortieren</button><button data-a="name">Umbenennen</button><button data-a="del" class="danger">Ordner löschen</button></div>
     <div class="tools">
       <input id="filter" type="search" placeholder="Name, Set oder Ordner" aria-label="Sammlung filtern">
       <select id="color" aria-label="Farbe"><option value="">Alle Farben</option><option value="W">Weiß</option><option value="U">Blau</option><option value="B">Schwarz</option><option value="R">Rot</option><option value="G">Grün</option><option value="M">Mehrfarbig</option><option value="C">Farblos</option></select>
-      <select id="sort" aria-label="Sortierung"><option value="added">Zuletzt hinzugefügt</option><option value="price">Wert, höchster zuerst</option><option value="name">Name</option><option value="set">Set und Nummer</option></select>
+      <select id="sort" aria-label="Sortierung"><option value="added">Neueste zuerst</option><option value="price">Höchster Wert</option><option value="name">Name</option><option value="set">Set und Nummer</option></select>
     </div>
+    <div class="bar flat"><button id="select">Mehrere auswählen</button><button id="view">Als Liste</button></div>
     <ul id="cards"></ul><button id="more" hidden>Mehr anzeigen</button>
   </section>
+
+  <section id="v-decks" hidden><div id="deckbox"></div></section>
 
   <section id="v-more" hidden>
     <h1>Werte und Daten</h1>
@@ -53,13 +59,16 @@
     <h2>Wertverlauf</h2><div id="history"></div>
     <h2>Wertvollste Karten</h2><ol id="top"></ol>
     <h2>Sichern und übertragen</h2>
-    <p>Die Sammlung liegt nur auf diesem Gerät. Exportiere sie regelmäßig als CSV. Das Format folgt ManaBox, der Import liest auch ManaBox-Exporte.</p>
+    <p>Alles liegt nur auf diesem Gerät. Die Sicherung enthält Karten, Ordner und Decks. Speichere sie regelmäßig.</p>
+    <div class="bar flat"><button id="backup" class="main">Sicherung speichern</button><label class="btn">Sicherung laden<input id="restore" type="file" accept=".json,application/json"></label></div>
+    <p>Die CSV enthält nur die Sammlung. Sie folgt dem Format von ManaBox, der Import liest auch ManaBox-Exporte.</p>
     <div class="bar flat"><button id="export">CSV exportieren</button><label class="btn">CSV importieren<input id="import" type="file" accept=".csv,text/csv"></label><button id="wipe" class="danger">Sammlung löschen</button></div>
     <h2>Rechtliches</h2>
     <p class="small">Kartendaten und Bilder: Scryfall. Preise: Cardmarket. Inoffizieller Fan-Inhalt gemäß Fan Content Policy, nicht von Wizards of the Coast genehmigt oder unterstützt. Teile der Materialien sind Eigentum von Wizards of the Coast. ©Wizards of the Coast LLC.</p>
   </section>
 </main>
-<nav aria-label="Bereiche"><button data-v="scan" aria-current="page">Scannen</button><button data-v="list">Sammlung</button><button data-v="more">Werte</button></nav>
+<div id="selbar" hidden></div>
+<nav aria-label="Bereiche"><button data-v="scan" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M8.500 7.500h7v9h-7z"/></svg>Scannen</button><button data-v="list"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h11v13H4zM8 7V4h12v13h-5"/></svg>Sammlung</button><button data-v="decks"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5zM3 12l9 5 9-5M3 16l9 5 9-5"/></svg>Decks</button><button data-v="more"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V4M4 20h16M7.500 15l4-5 3 3 5-7"/></svg>Werte</button></nav>
 <dialog id="sheet"></dialog>
 <div id="toast" role="status"></div>
 <script type="module" src="js/app.js"></script>

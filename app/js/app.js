@@ -3,26 +3,18 @@ import * as sf from './scryfall.js';
 import * as ocr from './ocr.js';
 import { NameIndex, norm, bestSimilarity, parseFooter } from './match.js';
 import { toCSV, parseCSV, fromRow } from './csv.js';
+import * as decks from './decks.js';
+import { $, esc, eur, many, opts, toast, pips, frameOf, rar, pic, ask, sheet } from './ui.js';
+import { toItem, priceFields, metaFields } from './model.js';
 import { loadGuide, guideDate, details, price } from './prices.js';
 
-const $ = id => document.getElementById(id);
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
-const eur = v => v == null ? '–' : v.toLocaleString('de-AT', { style: 'currency', currency: 'EUR' });
 const LANG = { de: 'Deutsch', en: 'Englisch', fr: 'Französisch', it: 'Italienisch', es: 'Spanisch', pt: 'Portugiesisch', ja: 'Japanisch' };
 const COND = { M: 'Mint', NM: 'Near Mint', EX: 'Excellent', GD: 'Good', LP: 'Light Played', PL: 'Played', PO: 'Poor' };
 const FIN = { nonfoil: 'Normal', foil: 'Foil', etched: 'Etched Foil' };
-const opts = (o, sel) => Object.entries(o).map(([k, v]) => `<option value="${esc(k)}"${k === sel ? ' selected' : ''}>${esc(v)}</option>`).join('');
 const today = () => new Date().toLocaleDateString('sv');
 
 let cards = [], index = null, sets = [], setCodes = new Set(), shown = 60;
 
-// ---------- Hinweise ----------
-let toastT;
-function toast(msg, label, fn) {
-  const t = $('toast'); t.textContent = ''; t.append(Object.assign(document.createElement('span'), { textContent: msg }));
-  if (label) { const b = document.createElement('button'); b.textContent = label; b.onclick = () => { t.textContent = ''; fn(); }; t.append(b); }
-  clearTimeout(toastT); toastT = setTimeout(() => t.textContent = '', label ? 7000 : 4500);
-}
 const status = s => { if ($('status').textContent !== s) $('status').textContent = s; };
 
 // ---------- Stammdaten ----------
@@ -170,12 +162,12 @@ function renderStack() {
   $('scheck').textContent = open ? `Bei ${open} ${open === 1 ? 'Eintrag' : 'Einträgen'} ist die Edition unsicher. Zum Ändern antippen.` : '';
   $('slist').innerHTML = stack.map(e => {
     const i = stackItem(e);
-    return `<li><button class="row" data-uid="${e.uid}"><img src="${esc(i.thumb)}" alt=""><span><b>${esc(i.name)}</b><small>${esc(i.set.toUpperCase())} ${esc(i.nr)} · ${esc(i.lang.toUpperCase())}${i.finish !== 'nonfoil' ? ' · ' + esc(FIN[i.finish]) : ''}</small>${e.check ? '<small class="warn">Edition prüfen</small>' : ''}</span><span class="r">${eur(price(i))}</span></button><span class="qty"><button data-uid="${e.uid}" data-d="-1" aria-label="${esc(i.name)}: eine weniger">−</button>${e.qty}<button data-uid="${e.uid}" data-d="1" aria-label="${esc(i.name)}: eine mehr">+</button></span></li>`;
+    return `<li><button class="row" data-uid="${e.uid}">${pic(i.thumb)}<span><b>${esc(i.name)}</b><small>${esc(i.set.toUpperCase())} ${esc(i.nr)} · ${esc(i.lang.toUpperCase())}${i.finish !== 'nonfoil' ? ' · ' + esc(FIN[i.finish]) : ''}</small>${e.check ? '<small class="warn">Edition prüfen</small>' : ''}</span><span class="r">${eur(price(i))}</span></button><span class="qty"><button data-uid="${e.uid}" data-d="-1" aria-label="${esc(i.name)}: eine weniger">−</button>${e.qty}<button data-uid="${e.uid}" data-d="1" aria-label="${esc(i.name)}: eine mehr">+</button></span></li>`;
   }).join('');
 }
 async function stackCommit() {
   if (!stack.length) return;
-  const batch = stack, folder = $('sfolder').value.trim(), before = new Map(cards.map(c => [c.key, { ...c }]));
+  const batch = stack, folder = canon($('sfolder').value), before = new Map(cards.map(c => [c.key, { ...c }]));
   stack = []; renderStack(); // sofort leeren, damit ein Doppeltipp nichts doppelt übernimmt
   const touched = new Set(batch.map(e => merge({ ...stackItem(e), folder: e.folder || folder })));
   const restore = () => { cards = [...before.values()]; stack = [...batch, ...stack]; };
@@ -196,12 +188,8 @@ function stackEdit(e) {
 }
 
 // ---------- Sammlung ----------
-const priceFields = c => ({ eur: c.prices?.eur ?? null, eurFoil: c.prices?.eur_foil ?? null, cmId: c.cardmarket_id ?? null, cmUrl: c.purchase_uris?.cardmarket ?? null, priceAt: Date.now() });
-const toItem = (c, o) => ({
-  id: c.id, oracle: c.oracle_id ?? c.card_faces?.[0]?.oracle_id, name: c.name, set: c.set, setName: c.set_name, nr: c.collector_number, rarity: c.rarity,
-  colors: c.color_identity ?? [], type: c.type_line ?? '', finishes: c.finishes, img: sf.image(c), thumb: sf.image(c, 'small'), ...priceFields(c), ...o,
-});
-const keyOf = i => [i.id, i.finish, i.lang, i.cond, norm(i.folder ?? '')].join('|');
+const fkey = f => (f ?? '').trim().toLowerCase();
+const keyOf = i => [i.id, i.finish, i.lang, i.cond, fkey(i.folder)].join('|');
 function merge(item) { // gleiche Karte, Ausführung, Sprache, Zustand, Ordner -> Anzahl erhöhen
   item.key = keyOf(item);
   const old = cards.find(c => c.key === item.key);
@@ -222,7 +210,7 @@ async function add(card, o) {
 const worth = c => (price(c) ?? 0) * c.qty;
 const total = () => cards.reduce((s, c) => s + worth(c), 0);
 async function changed() {
-  renderList(); renderMore();
+  renderList(); renderMore(); decks.render();
   const h = await db.get('history') ?? []; const d = today(), v = Math.round(total() * 100) / 100;
   if (h.at(-1)?.d === d) h.at(-1).v = v; else if (cards.length) h.push({ d, v });
   await db.set('history', h.slice(-730)); renderHistory(h);
@@ -242,8 +230,8 @@ const fields = i => `
   <label>Anzahl<input name="qty" type="number" min="1" max="999" value="${i.qty}" inputmode="numeric" required></label>
   <label>Kaufpreis je Karte (€)<input name="buy" type="number" min="0" step="0.01" value="${i.buy ?? ''}" inputmode="decimal"></label>
   <label>Ordner<input name="folder" type="text" maxlength="60" value="${esc(i.folder)}" list="folders"></label>
-  <datalist id="folders">${[...new Set(cards.map(c => c.folder).filter(Boolean))].map(f => `<option value="${esc(f)}">`).join('')}</datalist>`;
-const readForm = f => ({ finish: f.finish.value, cond: f.cond.value, lang: f.lang.value, qty: Math.max(1, Math.round(+f.qty.value || 1)), buy: f.buy.value === '' ? null : +f.buy.value, folder: f.folder.value.trim() });
+  <datalist id="folders">${allFolders().map(f => `<option value="${esc(f)}">`).join('')}</datalist>`;
+const readForm = f => ({ finish: f.finish.value, cond: f.cond.value, lang: f.lang.value, qty: Math.max(1, Math.round(+f.qty.value || 1)), buy: f.buy.value === '' ? null : +f.buy.value, folder: canon(f.folder.value) });
 
 async function openAdd(r, mode) { // mode: Bearbeiten eines Stapel-Eintrags
   const s = $('sheet'); let card = r.card, prints = r.prints ?? [r.card], check = !r.exact;
@@ -251,7 +239,7 @@ async function openAdd(r, mode) { // mode: Bearbeiten eines Stapel-Eintrags
   const draw = () => {
     if (!card.finishes.includes(keep.finish)) keep.finish = card.finishes[0];
     const i = toItem(card, keep);
-    s.innerHTML = `<div class="card"><img src="${esc(i.img)}" alt=""><div><h2>${esc(i.name)}</h2><p class="sub">${esc(i.setName)} · Nr. ${esc(i.nr)}</p><div id="pb">${priceBox(i)}</div>${check ? '<p class="warn">Edition bitte prüfen</p>' : ''}${cmLink(i)}</div></div>
+    s.innerHTML = `<div class="card">${pic(i.img, '', false)}<div><h2>${esc(i.name)}</h2><p class="sub">${esc(i.setName)} · Nr. ${esc(i.nr)}</p><div id="pb">${priceBox(i)}</div>${check ? '<p class="warn">Edition bitte prüfen</p>' : ''}${cmLink(i)}</div></div>
       <form><label class="wide">Edition<select name="print">${prints.map(p => `<option value="${esc(p.id)}"${p.id === card.id ? ' selected' : ''}>${esc(p.set_name)} (${esc(p.set.toUpperCase())}) Nr. ${esc(p.collector_number)} · ${eur(p.prices.eur ? +p.prices.eur : p.prices.eur_foil ? +p.prices.eur_foil : null)}</option>`).join('')}</select></label>${fields(i)}
       <div class="acts"><button class="main">${mode?.label ?? 'Zur Sammlung'}</button>${mode ? `<button type="button" id="del" class="danger">${mode.drop}</button>` : ''}<button type="button" id="close">${mode ? 'Schließen' : 'Verwerfen'}</button></div></form>`;
     const f = s.querySelector('form');
@@ -275,7 +263,7 @@ async function openAdd(r, mode) { // mode: Bearbeiten eines Stapel-Eintrags
 function openEdit(key) {
   const i = cards.find(c => c.key === key), s = $('sheet'); if (!i) return;
   const gain = i.buy != null && price(i) != null ? (price(i) - i.buy) * i.qty : null;
-  s.innerHTML = `<div class="card"><img src="${esc(i.img)}" alt=""><div><h2>${esc(i.name)}</h2><p class="sub">${esc(i.setName)} · Nr. ${esc(i.nr)}</p><div id="pb">${priceBox(i)}</div>${gain != null ? `<p class="${gain < 0 ? 'down' : 'up'}">${gain < 0 ? 'Verlust' : 'Gewinn'} ${eur(Math.abs(gain))}</p>` : ''}${cmLink(i)}</div></div>
+  s.innerHTML = `<div class="card">${pic(i.img, '', false)}<div><h2>${esc(i.name)}</h2><p class="sub">${esc(i.setName)} · Nr. ${esc(i.nr)}</p><div id="pb">${priceBox(i)}</div>${gain != null ? `<p class="${gain < 0 ? 'down' : 'up'}">${gain < 0 ? 'Verlust' : 'Gewinn'} ${eur(Math.abs(gain))}</p>` : ''}${cmLink(i)}</div></div>
     <form>${fields(i)}<div class="acts"><button class="main">Speichern</button><button type="button" id="del" class="danger">Entfernen</button><button type="button" id="close">Schließen</button></div></form>`;
   const f = s.querySelector('form');
   f.finish.onchange = () => { $('pb').innerHTML = priceBox({ ...i, finish: f.finish.value }); };
@@ -287,17 +275,115 @@ function openEdit(key) {
 }
 
 // ---------- Ansichten ----------
-const row = c => `<li><button class="row" data-key="${esc(c.key)}">${c.thumb ? `<img src="${esc(c.thumb)}" alt="" loading="lazy">` : '<span class="noimg"></span>'}<span><b>${c.qty > 1 ? c.qty + ' × ' : ''}${esc(c.name)}</b><small>${esc(c.set.toUpperCase())} ${esc(c.nr)} · ${esc(c.lang.toUpperCase())} · ${esc(c.cond)}${c.finish !== 'nonfoil' ? ' · ' + esc(FIN[c.finish]) : ''}${c.folder ? ' · ' + esc(c.folder) : ''}</small></span><span class="r"><b>${price(c) == null ? '–' : eur(worth(c))}</b>${c.qty > 1 ? `<small>je ${eur(price(c))}</small>` : ''}${c.delta ? `<small class="${c.delta < 0 ? 'down' : 'up'}">${c.delta > 0 ? '+' : ''}${eur(c.delta)}</small>` : ''}</span></button></li>`;
-function renderList() {
-  const n = cards.reduce((s, c) => s + c.qty, 0), t = total(), none = cards.filter(c => price(c) == null).length;
-  $('total').textContent = eur(t);
-  const b = cards.filter(c => c.buy != null && price(c) != null), g = b.reduce((s, c) => s + (price(c) - c.buy) * c.qty, 0);
-  $('totalsub').textContent = `${n} ${n === 1 ? 'Karte' : 'Karten'}, ${cards.length} verschiedene${b.length ? ` · ${g < 0 ? 'Verlust' : 'Gewinn'} ${eur(Math.abs(g))}` : ''}${none ? ` · ${none} ohne Preis` : ''}`;
+const facts = c => `${esc(c.set.toUpperCase())} ${esc(c.nr)} · ${esc(c.lang.toUpperCase())} · ${esc(c.cond)}${c.finish !== 'nonfoil' ? ' · ' + esc(FIN[c.finish]) : ''}`;
+const delta = c => c.delta ? `<small class="${c.delta < 0 ? 'down' : 'up'}">${c.delta > 0 ? '+' : ''}${eur(c.delta)}</small>` : '';
+const row = c => `<li><button class="row" data-key="${esc(c.key)}">${pic(c.thumb)}<span><b>${c.qty > 1 ? c.qty + ' × ' : ''}${esc(c.name)}</b><small><i class="gem ${rar(c.rarity)}"></i>${facts(c)}${c.folder ? ' · ' + esc(c.folder) : ''}</small></span><span class="r"><b>${price(c) == null ? '–' : eur(worth(c))}</b>${c.qty > 1 ? `<small>je ${eur(price(c))}</small>` : ''}${delta(c)}</span></button></li>`;
+const cell = c => `<li><button class="cell" data-key="${esc(c.key)}">${pic(c.img)}${c.qty > 1 ? `<span class="n">${c.qty}×</span>` : ''}${c.finish !== 'nonfoil' ? '<span class="foil">Foil</span>' : ''}<b>${esc(c.name)}</b><small><i class="gem ${rar(c.rarity)}"></i>${esc(c.set.toUpperCase())} ${esc(c.nr)}<span>${price(c) == null ? '–' : eur(worth(c))}</span></small></button></li>`;
+
+// ---------- Ordner und Auswahl ----------
+let folders = [], folder = null; // folder: null = alle, '' = ohne Ordner, sonst Name
+let sel = null, aim = null; // sel: Menge gewählter Schlüssel; aim: Ziel {folder} oder {deck}
+let grid = true;
+const allFolders = () => {
+  const m = new Map(); for (const f of [...folders, ...cards.map(c => c.folder)]) if (f && !m.has(fkey(f))) m.set(fkey(f), f);
+  return [...m.values()].sort((a, b) => a.localeCompare(b, 'de', { numeric: true }));
+};
+const canon = f => { f = (f ?? '').trim(); return allFolders().find(x => fkey(x) === fkey(f)) ?? f; };
+const inFolder = (c, f) => f === null || fkey(c.folder) === fkey(f);
+const saveFolders = () => db.set('folders', folders);
+function snapshot() { // merkt sich Karten und Ordner für „Rückgängig“
+  const c = structuredClone(cards), f = [...folders], at = folder;
+  return async () => { cards = c; folders = f; folder = at; await Promise.all([db.replaceCards(cards), saveFolders()]); changed(); };
+}
+async function setFolder(keys, name) {
+  const move = cards.filter(c => keys.has(c.key) && fkey(c.folder) !== fkey(name));
+  cards = cards.filter(c => !move.includes(c));
+  for (const c of move) merge({ ...c, folder: name });
+  await db.replaceCards(cards); return move.reduce((s, c) => s + c.qty, 0);
+}
+async function newFolder() {
+  const r = await ask('Neuer Ordner', 'Name', '', 'Ordner anlegen'); if (!r) return null;
+  const name = canon(r.text); if (!folders.includes(name)) { folders.push(name); await saveFolders(); }
+  return name;
+}
+async function moveSel(name) {
+  const undo = snapshot(), n = await setFolder(sel, name); endSel(); changed();
+  toast(name ? `${many(n, 'Karte', 'Karten')} in „${name}“ verschoben` : `${many(n, 'Karte', 'Karten')} aus dem Ordner genommen`, 'Rückgängig', undo);
+}
+function startSel(target = null) {
+  sel = new Set(); aim = target; if (target) { folder = null; $('filter').value = ''; $('color').value = ''; }
+  $('selbar').hidden = false; document.body.classList.add('selecting'); renderList(); drawSel();
+}
+function endSel() { sel = null; aim = null; $('selbar').hidden = true; document.body.classList.remove('selecting'); renderList(); }
+function drawSel() {
+  const picked = cards.filter(c => sel.has(c.key)), n = picked.reduce((s, c) => s + c.qty, 0), list = visible();
+  const deck = aim?.deck && decks.all().find(d => d.id === aim.deck), dis = n ? '' : ' disabled';
+  $('selbar').innerHTML = `<p><b>${n ? many(n, 'Karte', 'Karten') + ' gewählt' : 'Karten antippen'}</b><button data-s="all">${list.length && list.every(c => sel.has(c.key)) ? 'Keine' : 'Alle'}</button><button data-s="x">Abbrechen</button></p><div>${aim ? `<button class="main" data-s="aim"${dis}>In „${esc(deck ? deck.name : aim.folder)}“ legen</button>` : `<button class="main" data-s="move"${dis}>In Ordner</button><button data-s="deck"${dis}>In Deck</button><button data-s="del" class="danger"${dis}>Entfernen</button>`}</div>`;
+}
+async function toDeck(id) {
+  const picked = cards.filter(c => sel.has(c.key));
+  try { await decks.addFromCollection(id, picked); endSel(); decks.open(id); show('decks'); } catch (e) { toast(e.message); }
+}
+const choose = (title, list, extra) => new Promise(done => { // Auswahlliste im Dialog
+  const s = sheet(`<h2>${esc(title)}</h2><div class="choices">${list.map((x, i) => `<button data-i="${i}">${esc(x.label)}<small>${esc(x.info ?? '')}</small></button>`).join('')}<button class="main" data-i="new">${esc(extra)}</button><button data-i="x">Abbrechen</button></div>`);
+  s.querySelector('.choices').onclick = e => { const b = e.target.closest('button'); if (!b) return; s.close(); done(b.dataset.i === 'x' ? null : b.dataset.i === 'new' ? 'new' : list[b.dataset.i]); };
+});
+const selAct = {
+  x: endSel,
+  all() { const l = visible(), every = l.every(c => sel.has(c.key)); l.forEach(c => every ? sel.delete(c.key) : sel.add(c.key)); renderList(); drawSel(); },
+  aim() { return aim.deck ? toDeck(aim.deck) : moveSel(aim.folder); },
+  async move() {
+    const r = await choose('Wohin verschieben?', [...allFolders().map(f => ({ f, label: f, info: many(cards.filter(c => inFolder(c, f)).reduce((s, c) => s + c.qty, 0), 'Karte', 'Karten') })), { f: '', label: 'Ohne Ordner' }], 'Neuer Ordner');
+    const f = r === 'new' ? await newFolder() : r?.f; if (f != null && sel) await moveSel(f);
+  },
+  async deck() {
+    const r = await choose('In welches Deck?', decks.all().map(d => ({ id: d.id, label: d.name, info: many(d.cards.reduce((s, c) => s + c.qty, 0), 'Karte', 'Karten') })), 'Neues Deck');
+    const id = r === 'new' ? (await decks.create())?.id : r?.id; if (id && sel) await toDeck(id);
+  },
+  async del() {
+    const undo = snapshot(), gone = cards.filter(c => sel.has(c.key)); cards = cards.filter(c => !sel.has(c.key));
+    await db.replaceCards(cards); endSel(); changed(); toast(`${many(gone.reduce((s, c) => s + c.qty, 0), 'Karte', 'Karten')} entfernt`, 'Rückgängig', undo);
+  },
+};
+const folderAct = {
+  fill() { startSel({ folder }); },
+  async name() {
+    const r = await ask('Ordner umbenennen', 'Name', folder); if (!r) return;
+    const old = folder, clash = allFolders().find(f => fkey(f) === fkey(r.text) && fkey(f) !== fkey(old)); if (clash) return toast(`„${clash}“ gibt es schon.`);
+    const undo = snapshot(); folders = [...folders.filter(f => fkey(f) !== fkey(old)), r.text];
+    cards.forEach(c => { if (inFolder(c, old)) { c.folder = r.text; c.key = keyOf(c); } });
+    folder = r.text; await Promise.all([db.replaceCards(cards), saveFolders()]); changed(); toast('Ordner umbenannt', 'Rückgängig', undo);
+  },
+  async del() {
+    const old = folder, undo = snapshot(), keys = new Set(cards.filter(c => inFolder(c, old)).map(c => c.key));
+    folders = folders.filter(f => fkey(f) !== fkey(old)); await setFolder(keys, ''); await saveFolders(); folder = null; changed();
+    toast(`Ordner „${old}“ gelöscht. Die Karten bleiben in der Sammlung.`, 'Rückgängig', undo);
+  },
+};
+
+function visible() {
   const q = norm($('filter').value), col = $('color').value;
-  const list = cards.filter(c => (!q || norm(`${c.name} ${c.set} ${c.setName} ${c.folder ?? ''}`).includes(q)) && (!col || (col === 'C' ? !c.colors.length : col === 'M' ? c.colors.length > 1 : c.colors.length === 1 && c.colors[0] === col)));
+  const list = cards.filter(c => inFolder(c, folder) && (!q || norm(`${c.name} ${c.set} ${c.setName} ${c.folder ?? ''}`).includes(q)) && (!col || (col === 'C' ? !c.colors.length : col === 'M' ? c.colors.length > 1 : c.colors.length === 1 && c.colors[0] === col)));
   const by = { added: (a, b) => b.added - a.added, price: (a, b) => worth(b) - worth(a), name: (a, b) => a.name.localeCompare(b.name), set: (a, b) => a.set.localeCompare(b.set) || a.nr.localeCompare(b.nr, undefined, { numeric: true }) };
-  list.sort(by[$('sort').value]);
-  $('cards').innerHTML = list.slice(0, shown).map(row).join('') || `<li class="empty">${cards.length ? 'Keine Karte passt zum Filter.' : 'Noch keine Karten. Scanne die erste oder importiere eine CSV unter „Werte“.'}</li>`;
+  return list.sort(by[$('sort').value]);
+}
+function renderList() {
+  if (folder && !allFolders().some(f => fkey(f) === fkey(folder))) folder = null;
+  const here = cards.filter(c => inFolder(c, folder)), num = l => l.reduce((s, c) => s + c.qty, 0), sum = l => l.reduce((s, c) => s + worth(c), 0);
+  const n = num(here), none = here.filter(c => price(c) == null).length, top = here.reduce((m, c) => c.art && (!m || (price(c) ?? 0) > (price(m) ?? 0)) ? c : m, null);
+  $('total').textContent = eur(sum(here));
+  const b = here.filter(c => c.buy != null && price(c) != null), g = b.reduce((s, c) => s + (price(c) - c.buy) * c.qty, 0);
+  $('totalsub').textContent = `${many(n, 'Karte', 'Karten')}, ${here.length} verschiedene${b.length ? ` · ${g < 0 ? 'Verlust' : 'Gewinn'} ${eur(Math.abs(g))}` : ''}${none ? ` · ${none} ohne Preis` : ''}`;
+  $('ltitle').textContent = folder === null ? 'Sammlung' : folder || 'Ohne Ordner';
+  $('hero').className = `mframe hero ${top ? frameOf(top.colors) : 'fM'}`; $('heroart').innerHTML = pic(top?.art, 'art', false);
+  $('credit').textContent = top?.artist ? `Illustration: ${top.artist} © Wizards of the Coast` : '';
+  const fs = allFolders(), tab = (f, label) => { const l = cards.filter(c => inFolder(c, f)); return `<button data-f="${f === null ? '*' : esc('=' + f)}"${folder === f ? ' aria-current="true"' : ''}><b>${esc(label)}</b><small>${num(l)} · ${eur(sum(l))}</small></button>`; };
+  $('shelf').innerHTML = tab(null, 'Alle Karten') + fs.map(f => tab(f, f)).join('') + (fs.length ? tab('', 'Ohne Ordner') : '') + '<button data-f="+" class="new"><b>+ Ordner</b><small>anlegen</small></button>';
+  $('ftools').hidden = !folder || !!sel; $('select').hidden = !cards.length || !!sel; $('view').textContent = grid ? 'Als Liste' : 'Als Bilder';
+  const list = visible();
+  $('cards').className = grid ? 'grid' : '';
+  $('cards').innerHTML = list.slice(0, shown).map(grid ? cell : row).join('') || `<li class="empty">${!cards.length ? 'Noch keine Karten. Scanne die erste oder importiere eine CSV unter „Werte“.' : here.length ? 'Keine Karte passt zum Filter.' : 'Dieser Ordner ist leer. Tippe auf „Karten einsortieren“.'}</li>`;
+  if (sel) $('cards').querySelectorAll('[data-key]').forEach(e => e.setAttribute('aria-pressed', sel.has(e.dataset.key)));
   $('more').hidden = list.length <= shown;
 }
 function renderMore() {
@@ -310,21 +396,21 @@ function renderHistory(h) {
   const w = 700, H = 150, max = Math.max(...h.map(x => x.v), 1), t = h.map(x => +new Date(x.d)), span = t.at(-1) - t[0] || 1;
   const pts = h.map((x, i) => `${(t[i] - t[0]) / span * w},${120 - x.v / max * 95}`).join(' ');
   const dt = d => new Date(d).toLocaleDateString('de-AT');
-  el.innerHTML = `<svg viewBox="0 0 ${w} ${H}" preserveAspectRatio="none" role="img" aria-label="Sammlungswert von ${eur(h[0].v)} auf ${eur(h.at(-1).v)}"><polyline points="${pts}" fill="none" stroke="#e5bd62" stroke-width="2" vector-effect="non-scaling-stroke"/></svg><p class="small">${dt(h[0].d)}: ${eur(h[0].v)} · ${dt(h.at(-1).d)}: ${eur(h.at(-1).v)}</p>`;
+  el.innerHTML = `<svg viewBox="0 0 ${w} ${H}" preserveAspectRatio="none" role="img" aria-label="Sammlungswert von ${eur(h[0].v)} auf ${eur(h.at(-1).v)}"><polyline points="${pts}" fill="none" stroke="#c4391f" stroke-width="2" vector-effect="non-scaling-stroke"/></svg><p class="small">${dt(h[0].d)}: ${eur(h[0].v)} · ${dt(h.at(-1).d)}: ${eur(h.at(-1).v)}</p>`;
 }
 async function refresh(quiet) {
-  if (!cards.length) return quiet || toast('Die Sammlung ist noch leer.');
+  if (!cards.length && !decks.ids().length) return quiet || toast('Die Sammlung ist noch leer.');
   $('refresh').disabled = true; $('refresh').textContent = 'Wird aktualisiert …';
   try {
     await loadGuide();
-    const map = await sf.collection([...new Set(cards.map(c => c.id))]);
+    const map = await sf.collection([...new Set([...cards.map(c => c.id), ...decks.ids()])]);
     const hit = cards.filter(c => map.has(c.id));
     for (const c of hit) {
-      Object.assign(c, priceFields(map.get(c.id)));
+      Object.assign(c, priceFields(map.get(c.id)), metaFields(map.get(c.id)));
       const now = price(c), old = c.lastPrice; c.delta = now != null && old != null ? Math.round((now - old) * 100) / 100 : 0;
       if (now != null) c.lastPrice = now;
     }
-    await db.putCards(hit); await changed();
+    await db.putCards(hit); await decks.update(c => { if (map.has(c.id)) Object.assign(c, priceFields(map.get(c.id)), metaFields(map.get(c.id))); }); await changed();
     if (!quiet) toast(`${hit.length} von ${cards.length} Einträgen aktualisiert`);
   } catch (e) { if (!quiet) toast(e.message); }
   $('refresh').disabled = false; $('refresh').textContent = 'Preise aktualisieren';
@@ -360,8 +446,7 @@ async function pick(b) {
 // ---------- Import / Export ----------
 async function doExport() {
   if (!cards.length) return toast('Die Sammlung ist noch leer.');
-  const f = new File(['\uFEFF' + toCSV(cards, price)], `kartenarchiv-${today()}.csv`, { type: 'text/csv' });
-  const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+  download('\uFEFF' + toCSV(cards, price), `kartenarchiv-${today()}.csv`, 'text/csv');
 }
 async function doImport(file) {
   const rows = parseCSV(await file.text()).map(fromRow), ok = rows.filter(r => r.id || (r.set && r.nr));
@@ -372,20 +457,52 @@ async function doImport(file) {
     for (const r of ok) {
       const c = r.id ? map.get(r.id) : await sf.bySetNumber(r.set, r.nr);
       if (!c) { miss++; continue; }
-      const { finish, cond, lang, qty, buy, folder } = r; touched.add(merge(toItem(c, { finish, cond, lang, qty, buy, folder })));
+      const { finish, cond, lang, qty, buy, folder } = r; touched.add(merge(toItem(c, { finish, cond, lang, qty, buy, folder: canon(folder) })));
     }
     await db.putCards([...touched]); changed(); toast(`Import fertig: ${rows.length - miss} Zeilen übernommen${miss ? `, ${miss} nicht gefunden` : ''}`);
   } catch (e) { cards = await db.allCards(); changed(); toast(`Import abgebrochen: ${e.message}`); }
 }
 
+// Vollsicherung: Karten, Ordner, Decks, Stapel und Wertverlauf in einer Datei
+function download(text, name, type) {
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new File([text], name, { type })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+}
+async function backup() {
+  download(JSON.stringify({ app: 'kartenarchiv', version: 1, date: today(), cards, folders, stack, decks: decks.all(), history: await db.get('history') ?? [] }), `kartenarchiv-sicherung-${today()}.json`, 'application/json');
+}
+async function restore(file) {
+  let d; try { d = JSON.parse(await file.text()); } catch { /* unten gemeldet */ }
+  const okCard = c => c && ['id', 'name', 'set', 'nr', 'lang', 'cond', 'finish'].every(k => typeof c[k] === 'string') && c.qty > 0 && Array.isArray(c.colors);
+  if (d?.app !== 'kartenarchiv' || !Array.isArray(d.cards) || !d.cards.every(okCard) || !(d.decks ?? []).every(x => typeof x.id === 'string' && typeof x.name === 'string' && Array.isArray(x.cards) && x.cards.every(c => typeof c?.name === 'string' && c.qty > 0 && Array.isArray(c.colors) && ['main', 'side', 'commander'].includes(c.board)))) return toast('Das ist keine gültige Sicherung.');
+  const undoCards = snapshot(), oldDecks = decks.all(), oldStack = stack, oldHist = await db.get('history') ?? [];
+  const apply = async (c, f, dk, st, h) => { await db.set('history', h); cards = c; folders = f; stack = st; folder = null; await Promise.all([db.replaceCards(cards), saveFolders(), saveStack(), decks.replaceAll(dk)]); };
+  await apply(d.cards.map(c => ({ ...c, qty: Math.round(+c.qty) || 1, key: keyOf(c) })), (d.folders ?? []).map(String), d.decks ?? [], Array.isArray(d.stack) ? d.stack : [], d.history ?? []); await changed();
+  toast(`Wiederhergestellt: ${many(cards.reduce((s, c) => s + c.qty, 0), 'Karte', 'Karten')}, ${many(decks.all().length, 'Deck', 'Decks')}`, 'Rückgängig', async () => { await db.set('history', oldHist); stack = oldStack; await saveStack(); await decks.replaceAll(oldDecks); await undoCards(); });
+}
+
 // ---------- Start ----------
 document.addEventListener('error', e => { if (e.target.tagName === 'IMG') e.target.removeAttribute('src'); }, true);
 function show(v) {
-  for (const x of ['scan', 'list', 'more']) $('v-' + x).hidden = x !== v;
+  if (sel && v !== 'list') endSel();
+  for (const x of ['scan', 'list', 'decks', 'more']) $('v-' + x).hidden = x !== v;
   document.querySelectorAll('nav button').forEach(b => b.dataset.v === v ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
   if (v !== 'scan' && stream) stopCam(); scrollTo(0, 0);
 }
-document.querySelector('nav').onclick = e => e.target.dataset.v && show(e.target.dataset.v);
+document.querySelector('nav').onclick = e => {
+  const v = e.target.closest('button')?.dataset.v; if (!v) return;
+  if (v === 'decks' && !$('v-decks').hidden) decks.open(null); // erneutes Antippen führt zur Übersicht
+  show(v);
+};
+$('shelf').onclick = async e => {
+  const f = e.target.closest('button')?.dataset.f; if (!f) return; shown = 60;
+  if (f === '+') { const n = await newFolder(); if (n == null) return; folder = n; } else folder = f === '*' ? null : f.slice(1);
+  renderList(); if (sel) drawSel();
+};
+$('ftools').onclick = e => folderAct[e.target.closest('button')?.dataset.a]?.();
+$('select').onclick = () => startSel();
+$('selbar').onclick = e => selAct[e.target.closest('button')?.dataset.s]?.();
+$('view').onclick = () => { grid = !grid; db.set('grid', grid); renderList(); };
+$('backup').onclick = backup; $('restore').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) restore(f); };
 $('cam').onclick = startCam; $('snap').onclick = () => readOnce(still(), frameRect());
 $('torch').onclick = async () => { const on = $('torch').ariaPressed !== 'true'; try { await stream.getVideoTracks()[0].applyConstraints({ advanced: [{ torch: on }] }); $('torch').ariaPressed = String(on); } catch { toast('Licht lässt sich nicht schalten.'); } };
 $('file').onchange = async e => {
@@ -401,18 +518,25 @@ $('slist').onclick = ev => {
 };
 $('serial').onchange = e => db.set('serial', e.target.checked);
 $('q').oninput = suggest; $('hits').onclick = e => { const b = e.target.closest('button'); if (b) pick(b); };
-for (const id of ['filter', 'color', 'sort']) $(id).addEventListener('input', () => { shown = 60; renderList(); });
+for (const id of ['filter', 'color', 'sort']) $(id).addEventListener('input', () => { shown = 60; renderList(); if (sel) drawSel(); });
 $('more').onclick = () => { shown += 60; renderList(); };
-for (const id of ['cards', 'top']) $(id).onclick = e => { const b = e.target.closest('[data-key]'); if (b) openEdit(b.dataset.key); };
+for (const id of ['cards', 'top']) $(id).onclick = e => { const b = e.target.closest('[data-key]'); if (!b) return;
+  if (!sel || id !== 'cards') return openEdit(b.dataset.key);
+  const k = b.dataset.key, on = !sel.has(k); on ? sel.add(k) : sel.delete(k); b.setAttribute('aria-pressed', on); drawSel();
+};
 $('refresh').onclick = () => refresh(false); $('export').onclick = doExport;
 $('import').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) doImport(f); };
 $('wipe').onclick = () => {
   if (!cards.length) return toast('Die Sammlung ist schon leer.');
-  toast(`Alle ${cards.length} Einträge löschen?`, 'Endgültig löschen', async () => { await db.clearCards(); cards = []; changed(); });
+  toast(`Alle ${cards.length} Einträge löschen?`, 'Endgültig löschen', async () => { await db.clearCards(); cards = []; folder = null; changed(); });
 };
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 
-cards = await db.allCards(); $('serial').checked = !!await db.get('serial'); stack = await db.get('stack') ?? [];
+cards = await db.allCards(); folders = await db.get('folders') ?? []; grid = await db.get('grid') ?? true;
+if (cards.some(c => c.key !== keyOf(c))) { cards.forEach(c => c.key = keyOf(c)); await db.replaceCards(cards); } // ältere Schlüssel angleichen
+decks.bind();
+await decks.init({ cards: () => cards, index: () => index, base, pickFor: id => { if (!cards.length) return toast('Die Sammlung ist noch leer.'); show('list'); startSel({ deck: id }); } });
+$('serial').checked = !!await db.get('serial'); stack = await db.get('stack') ?? [];
 await loadGuide(); renderStack(); await changed();
 base().catch(e => status(e.message)); // Kartennamen im Hintergrund laden
-if (cards.some(c => Date.now() - (c.priceAt ?? 0) > 864e5)) refresh(true);
+if (cards.some(c => c.art === undefined || Date.now() - (c.priceAt ?? 0) > 864e5)) refresh(true); // alte Einträge erhalten so auch Bild und Manawert

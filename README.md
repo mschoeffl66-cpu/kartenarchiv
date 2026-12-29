@@ -22,6 +22,9 @@ Der Workflow lädt täglich die Cardmarket-Preisliste neu. In öffentlichen Repo
 | Sonst: Namen fehlertolerant zuordnen | Trigramme + Levenshtein | `app/js/match.js` |
 | Preis über die Cardmarket-Produktnummer | offizielle Preisliste | `tools/cardmarket.mjs`, `app/js/prices.js` |
 
+## Aufbau
+`app/js/decks.js` (Decks), `deckrules.js` (Regeln und Listen), `model.js` (Datenformat), `ui.js` (Oberfläche). Schrift: Alegreya, OFL.
+
 Tests: `npm test`. Texterkennung aktualisieren: `npm install && npm run vendor`.
 
 Inoffizieller Fan-Inhalt, nicht von Wizards of the Coast genehmigt. Tesseract.js: Apache-2.0.

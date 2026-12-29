@@ -38,13 +38,11 @@ export const printsOf = card => search(`oracleid:${card.oracle_id ?? card.card_f
 export const printsByName = name => search(`!"${name.replace(/"/g, '')}" game:paper`, '&unique=prints&order=released');
 export const byForeignName = (words, lang) => search(`lang:${lang} game:paper ${words.map(w => `name:"${w}"`).join(' ')}`, '&unique=prints&order=released');
 
-export async function collection(ids) {
-  const out = new Map();
-  for (let i = 0; i < ids.length; i += 75) {
-    const r = await request('/cards/collection', { identifiers: ids.slice(i, i + 75).map(id => ({ id })) });
-    for (const c of r?.data ?? []) out.set(c.id, c);
-  }
+export async function lookup(identifiers) {
+  const out = [];
+  for (let i = 0; i < identifiers.length; i += 75) out.push(...(await request('/cards/collection', { identifiers: identifiers.slice(i, i + 75) }))?.data ?? []);
   return out;
 }
+export const collection = async ids => new Map((await lookup(ids.map(id => ({ id })))).map(c => [c.id, c]));
 export const image = (c, size = 'normal') => (c.image_uris ?? c.card_faces?.[0]?.image_uris)?.[size] ?? '';
 export const printedName = c => c.printed_name ?? (c.card_faces?.[0]?.printed_name ? c.card_faces.map(f => f.printed_name ?? f.name).join(' // ') : null);

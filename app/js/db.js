@@ -14,6 +14,7 @@ async function tx(store, mode, fn) {
 }
 export const allCards = () => tx('cards', 'readonly', s => s.getAll());
 export const putCards = list => tx('cards', 'readwrite', s => { list.forEach(c => s.put(c)); });
+export const replaceCards = list => tx('cards', 'readwrite', s => { s.clear(); list.forEach(c => s.put(c)); });
 export const delCard = key => tx('cards', 'readwrite', s => { s.delete(key); });
 export const clearCards = () => tx('cards', 'readwrite', s => { s.clear(); });
 export const get = k => tx('kv', 'readonly', s => s.get(k));
