@@ -6,6 +6,7 @@ import { NameIndex, norm, bestSimilarity, parseFooter, pickPrint } from './match
 import { toCSV, parseCSV, fromRow } from './csv.js';
 import * as decks from './decks.js';
 import * as builder from './builder.js';
+import * as cloud from './cloud.js';
 import { $, esc, eur, many, opts, toast, pips, frameOf, rar, pic, ask, sheet } from './ui.js';
 import { toItem, priceFields, metaFields } from './model.js';
 import { loadGuide, guideDate, details, price } from './prices.js';
@@ -529,17 +530,23 @@ async function doImport(file) {
 function download(text, name, type) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(new File([text], name, { type })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 30000);
 }
-async function backup() {
-  download(JSON.stringify({ app: 'kartenarchiv', version: 1, date: today(), cards, folders, stack, decks: decks.all(), history: await db.get('history') ?? [] }), `kartenarchiv-sicherung-${today()}.json`, 'application/json');
+const collect = async () => ({ app: 'kartenarchiv', version: 1, date: today(), cards, folders, stack, decks: decks.all(), history: await db.get('history') ?? [] });
+async function backup() { download(JSON.stringify(await collect()), `kartenarchiv-sicherung-${today()}.json`, 'application/json'); }
+const okCard = c => c && ['id', 'name', 'set', 'nr', 'lang', 'cond', 'finish'].every(k => typeof c[k] === 'string') && c.qty > 0 && Array.isArray(c.colors);
+const okDeck = x => x && typeof x.id === 'string' && typeof x.name === 'string' && Array.isArray(x.cards) && x.cards.every(c => typeof c?.name === 'string' && c.qty > 0 && Array.isArray(c.colors) && ['main', 'side', 'commander'].includes(c.board));
+// Ersetzt alle Daten durch eine Sicherung. Liefert die Rückgängig-Funktion oder null bei ungültigen Daten.
+async function applyData(d) {
+  if (d?.app !== 'kartenarchiv' || !Array.isArray(d.cards) || !d.cards.every(okCard) || !Array.isArray(d.decks ?? []) || !(d.decks ?? []).every(okDeck)) { toast('Das ist keine gültige Sicherung.'); return null; }
+  const undoCards = snapshot(), oldDecks = decks.all(), oldStack = stack, oldHist = await db.get('history') ?? [];
+  await db.set('history', Array.isArray(d.history) ? d.history : []);
+  cards = d.cards.map(c => ({ ...c, qty: Math.round(+c.qty) || 1, key: keyOf(c) })); folders = (d.folders ?? []).map(String); stack = Array.isArray(d.stack) ? d.stack : []; folder = null;
+  await Promise.all([db.replaceCards(cards), saveFolders(), saveStack(), decks.replaceAll(d.decks ?? [])]); await changed();
+  return async () => { await db.set('history', oldHist); stack = oldStack; await saveStack(); await decks.replaceAll(oldDecks); await undoCards(); };
 }
 async function restore(file) {
-  let d; try { d = JSON.parse(await file.text()); } catch { /* unten gemeldet */ }
-  const okCard = c => c && ['id', 'name', 'set', 'nr', 'lang', 'cond', 'finish'].every(k => typeof c[k] === 'string') && c.qty > 0 && Array.isArray(c.colors);
-  if (d?.app !== 'kartenarchiv' || !Array.isArray(d.cards) || !d.cards.every(okCard) || !(d.decks ?? []).every(x => typeof x.id === 'string' && typeof x.name === 'string' && Array.isArray(x.cards) && x.cards.every(c => typeof c?.name === 'string' && c.qty > 0 && Array.isArray(c.colors) && ['main', 'side', 'commander'].includes(c.board)))) return toast('Das ist keine gültige Sicherung.');
-  const undoCards = snapshot(), oldDecks = decks.all(), oldStack = stack, oldHist = await db.get('history') ?? [];
-  const apply = async (c, f, dk, st, h) => { await db.set('history', h); cards = c; folders = f; stack = st; folder = null; await Promise.all([db.replaceCards(cards), saveFolders(), saveStack(), decks.replaceAll(dk)]); };
-  await apply(d.cards.map(c => ({ ...c, qty: Math.round(+c.qty) || 1, key: keyOf(c) })), (d.folders ?? []).map(String), d.decks ?? [], Array.isArray(d.stack) ? d.stack : [], d.history ?? []); await changed();
-  toast(`Wiederhergestellt: ${many(cards.reduce((s, c) => s + c.qty, 0), 'Karte', 'Karten')}, ${many(decks.all().length, 'Deck', 'Decks')}`, 'Rückgängig', async () => { await db.set('history', oldHist); stack = oldStack; await saveStack(); await decks.replaceAll(oldDecks); await undoCards(); });
+  let d; try { d = JSON.parse(await file.text()); } catch { /* applyData meldet es */ }
+  const undo = await applyData(d);
+  if (undo) toast(`Wiederhergestellt: ${many(cards.reduce((s, c) => s + c.qty, 0), 'Karte', 'Karten')}, ${many(decks.all().length, 'Deck', 'Decks')}`, 'Rückgängig', undo);
 }
 
 // ---------- Start ----------
@@ -613,5 +620,6 @@ await builder.init({ cards: () => cards, show });
 await decks.init({ tab: deckTab, cards: () => cards, index: () => index, base, pickFor: id => { if (!cards.length) return toast('Die Sammlung ist noch leer.'); show('list'); startSel({ deck: id }); } });
 $('serial').checked = !!await db.get('serial'); stack = await db.get('stack') ?? [];
 await loadGuide(); renderStack(); await changed();
+cloud.init({ collect, apply: applyData });
 base().catch(e => status(e.message)); // Kartennamen im Hintergrund laden
 if (cards.some(c => c.art === undefined || Date.now() - (c.priceAt ?? 0) > 864e5)) refresh(true); // alte Einträge erhalten so auch Bild und Manawert

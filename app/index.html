@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://cards.scryfall.io; connect-src 'self' data: blob: https://api.scryfall.com https://api.github.com; form-action 'none'; base-uri 'none'; object-src 'none'">
 <title>Kartenarchiv</title>
 <meta name="description" content="Magic-Karten scannen, archivieren und bewerten">
 <meta name="theme-color" content="#f5f1e8">
@@ -58,10 +59,11 @@
     <h1>Werte und Daten</h1>
     <h2>Marktpreise</h2>
     <p id="pinfo"></p><button id="refresh" class="main">Preise aktualisieren</button>
+    <h2>Automatische Sicherung</h2><div id="cloud"></div>
     <h2>Wertverlauf</h2><div id="history"></div>
     <h2>Wertvollste Karten</h2><ol id="top"></ol>
-    <h2>Sichern und übertragen</h2>
-    <p>Alles liegt nur auf diesem Gerät. Die Sicherung enthält Karten, Ordner und Decks. Speichere sie regelmäßig.</p>
+    <h2>Selbst sichern und übertragen</h2>
+    <p>Alles liegt nur auf diesem Gerät. Die Sicherung enthält Karten, Ordner und Decks. Ohne automatische Sicherung speichere sie regelmäßig.</p>
     <div class="bar flat"><button id="backup" class="main">Sicherung speichern</button><label class="btn">Sicherung laden<input id="restore" type="file" accept=".json,application/json"></label></div>
     <p>Die CSV enthält nur die Sammlung. Sie folgt dem Format von ManaBox, der Import liest auch ManaBox-Exporte.</p>
     <div class="bar flat"><button id="export">CSV exportieren</button><label class="btn">CSV importieren<input id="import" type="file" accept=".csv,text/csv"></label><button id="wipe" class="danger">Sammlung löschen</button></div>

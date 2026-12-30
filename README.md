@@ -25,6 +25,9 @@ Der Workflow lädt täglich die Cardmarket-Preisliste neu. In öffentlichen Repo
 ## Deckbauer
 `tools/decks.mjs` bereitet täglich veröffentlichte Listen auf: Turnierdecks der letzten 90 Tage aus [MTG_decklistcache](https://github.com/fbettega/MTG_decklistcache) (GPL-3.0) und Fertigdecks aus [magic-preconstructed-decks-data](https://github.com/taw/magic-preconstructed-decks-data). Spielernamen werden nicht übernommen. Die erzeugte Datei `decks.json` steht wie ihre Quelle unter GPL-3.0. Der Abgleich mit der Sammlung läuft auf dem Gerät (`app/js/suggest.js`).
 
+## Automatische Sicherung
+Optional sichert `app/js/cloud.js` Karten, Ordner, Decks und Stapel als `sicherung.json` in ein **privates** Repository. Nötig ist ein Fine-grained Token nur für dieses Repository mit *Contents: Read and write*. Es liegt nur auf dem Gerät. Öffentliche Repositories lehnt die App ab.
+
 ## Aufbau
 `app/js/decks.js` (Decks), `deckrules.js` (Regeln und Listen), `model.js` (Datenformat), `ui.js` (Oberfläche). Schrift: Alegreya, OFL.
 
