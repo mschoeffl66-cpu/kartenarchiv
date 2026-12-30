@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
-import { NameIndex, parseFooter, bestSimilarity } from '../app/js/match.js';
+import { NameIndex, parseFooter, bestSimilarity, pickPrint } from '../app/js/match.js';
 import { toCSV, parseCSV, fromRow } from '../app/js/csv.js';
 const S = new Set(['c16', 'cn2', 'blb', 'rtr', 'm10', '10e']);
 test('Fußzeilen aus echter OCR', () => {
@@ -23,4 +23,15 @@ test('CSV hin und zurück', () => {
   const c = { name: 'Jarad, "Lord"', set: 'rtr', setName: 'Return', nr: '174', finish: 'foil', rarity: 'mythic', qty: 2, id: 'x', buy: 1.5, cond: 'EX', lang: 'de', folder: 'A' };
   const r = fromRow(parseCSV('\uFEFF' + toCSV([c], () => 3))[0]);
   assert.deepEqual(r, { id: 'x', set: 'rtr', nr: '174', name: 'Jarad, "Lord"', finish: 'foil', qty: 2, cond: 'EX', lang: 'de', buy: 1.5, folder: 'A' });
+});
+test('Edition aus der Fußzeile', () => {
+  const P = [['pd2', '17'], ['2x2', '117'], ['m10', '146'], ['sld', '83'], ['sld', '901']].map(([set, collector_number]) => ({ set, collector_number })), size = c => ({ pd2: 34, '2x2': 331, m10: 249 })[c];
+  const t = f => { const r = pickPrint(P, { number: null, total: null, set: null, ...f }, size); return [r.card?.set ?? null, r.card?.collector_number ?? null, r.exact]; };
+  assert.deepEqual(t({ number: '17', total: 331, set: '2x2' }), ['2x2', '117', true]); // verlorene Ziffer
+  assert.deepEqual(t({ number: '17', total: 331 }), [null, null, false]);
+  assert.deepEqual(t({ number: '146', total: 249 }), ['m10', '146', true]);
+  assert.deepEqual(t({ number: '146' }), ['m10', '146', false]);
+  assert.deepEqual(t({ number: '83', set: 'sld' }), ['sld', '83', true]);
+  assert.deepEqual(t({ number: '1', set: 'sld' }), ['sld', '901', false]);
+  assert.deepEqual(t({ number: '146', set: 'blb' }), [null, null, false]);
 });

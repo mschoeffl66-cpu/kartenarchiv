@@ -1,7 +1,8 @@
 import * as db from './db.js';
 import * as sf from './scryfall.js';
 import * as ocr from './ocr.js';
-import { NameIndex, norm, bestSimilarity, parseFooter } from './match.js';
+import * as photo from './photo.js';
+import { NameIndex, norm, bestSimilarity, parseFooter, pickPrint } from './match.js';
 import { toCSV, parseCSV, fromRow } from './csv.js';
 import * as decks from './decks.js';
 import * as builder from './builder.js';
@@ -26,7 +27,7 @@ const base = () => loading ??= Promise.all([sf.cardNames(), sf.sets()]).then(([n
 
 // ---------- Erkennung ----------
 const bestPrint = list => list.find(c => c.prices.eur) ?? list.find(c => c.prices.eur_foil) ?? list[0];
-const nrKey = s => String(s).replace(/^0+/, '').toLowerCase();
+const sizeOf = code => sets.find(s => s.code === code)?.size;
 
 async function foreign(line) {
   const raw = line.replace(/[^\p{L}\s-]/gu, ' ').split(/\s+/).filter(w => w.length > 3).slice(0, 4);
@@ -67,10 +68,8 @@ async function identify(src, rect, deep) {
     if (r && r.s >= .72) { prints = await sf.printsOf(r.c); lang = 'de'; local = prints.find(c => c.set === r.c.set && c.collector_number === r.c.collector_number); break; }
   }
   if (!prints?.length) return { guess: m.score > .5 ? m.name : null, text: lines[0] ?? '' };
-  let same = f.number ? prints.filter(c => nrKey(c.collector_number) === nrKey(f.number)) : [];
-  if (f.set && same.some(c => c.set === f.set)) same = same.filter(c => c.set === f.set);
-  if (f.total && same.length > 1) { const t = same.filter(c => sets.find(s => s.code === c.set)?.size === f.total); if (t.length) same = t; }
-  return { card: same[0] ?? local ?? bestPrint(prints), prints, lang, exact: same.length === 1 };
+  const hit = pickPrint(prints, f, sizeOf);
+  return { card: hit.card ?? local ?? bestPrint(prints), prints, lang, exact: hit.exact };
 }
 
 // ---------- Kamera ----------
@@ -85,10 +84,11 @@ function still() {
   c.getContext('2d').drawImage(v, 0, 0); return c;
 }
 async function startCam() {
-  if (!navigator.mediaDevices?.getUserMedia) return status('Kamera braucht HTTPS. Nutze „Foto wählen“.');
+  if (!navigator.mediaDevices?.getUserMedia) return status('Kamera braucht HTTPS. Nutze „Fotos wählen“.');
+  try { if (navigator.audioSession) navigator.audioSession.type = 'ambient'; } catch { /* nur neuere iOS-Versionen */ } // Ton anderer Apps möglichst weiterlaufen lassen
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
-  } catch (e) { return status(e.name === 'NotAllowedError' ? 'Kamerazugriff wurde abgelehnt. Erlaube ihn in den Browser-Einstellungen.' : 'Keine Kamera gefunden. Nutze „Foto wählen“.'); }
+  } catch (e) { return status(e.name === 'NotAllowedError' ? 'Kamerazugriff wurde abgelehnt. Erlaube ihn in den Browser-Einstellungen.' : 'Keine Kamera gefunden. Nutze „Fotos wählen“.'); }
   $('video').srcObject = stream; await $('video').play();
   const tr = stream.getVideoTracks()[0], cap = tr.getCapabilities?.() ?? {};
   if (cap.focusMode?.includes('continuous')) tr.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
@@ -138,6 +138,65 @@ async function found(r) {
   navigator.vibrate?.(60); $('frame').classList.add('hit'); setTimeout(() => $('frame').classList.remove('hit'), 900);
   if ($('serial').checked) { await stackAdd(r); status(`${r.card.name} liegt im Stapel. Nächste Karte einlegen.`); }
   else openAdd(r);
+}
+
+// ---------- Fotos einlesen ----------
+const whole = c => ({ x: 0, y: 0, w: c.width, h: c.height });
+// Eine freigestellte Karte lesen, notfalls auf dem Kopf stehend und mit deutscher Namenssuche
+async function readCard(img, box) {
+  const up = photo.cut(img, box); let r = await identify(up, whole(up), false); if (r?.card) return r;
+  const down = photo.cut(img, box, true), t = await identify(down, whole(down), false); if (t?.card) return t;
+  const deep = await identify(up, whole(up), true); return deep?.card ? deep : { guess: deep?.guess ?? r?.guess ?? t?.guess, img: up };
+}
+async function readPhoto(img) { // Liefert je gefundener Karte ein Ergebnis
+  const boxes = photo.locate(img), out = [];
+  for (const b of boxes) out.push(await readCard(img, b));
+  if (boxes.length) return out;
+  let guess = null;
+  for (const fill of [1, .88]) { const r = await identify(img, ocr.centerRect(img.width, img.height, fill), false); if (r?.card) return [r]; guess ??= r?.guess; }
+  await base();
+  const text = await ocr.readAll(photo.shrink(img, 2000)), m = index.match(ocr.titleLines(text).slice(0, 25));
+  if (m.name && norm(m.name).length > 5 && m.score >= .86) {
+    const prints = await sf.printsByName(m.name), f = parseFooter(text, setCodes), hit = pickPrint(prints, f, sizeOf);
+    if (prints.length) return [{ card: hit.card ?? bestPrint(prints), prints, lang: f.lang ?? 'en', exact: hit.exact }];
+  }
+  const r = await identify(img, ocr.centerRect(img.width, img.height), true);
+  return [r?.card ? r : { guess: guess ?? r?.guess ?? m.name, img }];
+}
+let job = null, fails = [], rest = [], fix = null;
+const thumb = img => photo.shrink(img, 240).toDataURL('image/jpeg', .7);
+function drawJob() {
+  $('job').hidden = !job; if (!job) return;
+  $('jobtext').textContent = `Foto ${Math.min(job.at + 1, job.n)} von ${job.n}, ${many(job.ok, 'Karte', 'Karten')} erkannt${job.note ? `. ${job.note}` : ''}`;
+  $('jobbar').style.width = `${job.at / job.n * 100}%`;
+}
+function drawFails() {
+  $('fails').hidden = !fails.length && !rest.length; $('fretry').hidden = !rest.length;
+  $('ftext').textContent = [fails.length && `${fails.length} nicht erkannt`, rest.length && `${many(rest.length, 'Foto', 'Fotos')} noch offen`].filter(Boolean).join(', ');
+  $('flist').innerHTML = fails.map((x, i) => `<button data-i="${i}" aria-pressed="${fix === x}"><img src="${x.src}" alt="Foto ${i + 1}"><span>${esc(x.guess ? x.guess + '?' : 'Name?')}</span></button>`).join('');
+}
+async function readPhotos(files) {
+  if (job) return toast('Es werden schon Fotos eingelesen.');
+  if (stream) stopCam(); // Kamera frei, damit Videos im kleinen Fenster weiterlaufen können
+  job = { at: 0, n: files.length, ok: 0, note: 'Texterkennung wird geladen', stop: false }; rest = []; drawJob(); drawFails();
+  for (let i = 0; busy && i < 60; i++) await pause(150);
+  busy = true; let lock = null, tries = 0; try { lock = await navigator.wakeLock?.request('screen'); } catch { /* optional */ }
+  while (job.at < files.length && !job.stop) {
+    let img = null;
+    try {
+      img = await createImageBitmap(files[job.at]);
+      const got = await readPhoto(img); // erst vollständig lesen, dann ablegen: ein neuer Versuch zählt nichts doppelt
+      for (const r of got) { if (r.card) { await stackAdd(r); job.ok++; } else fails.push({ src: thumb(r.img), guess: r.guess }); }
+      job.at++; tries = 0; job.note = '';
+    } catch (e) {
+      console.error(e);
+      if (e instanceof sf.OfflineError) { if (++tries > 3) { toast(e.message); break; } job.note = 'Warte auf Scryfall'; drawJob(); for (let i = 0; i < 20 * tries && !job.stop; i++) await pause(1000); }
+      else { fails.push({ src: img ? thumb(img) : '', guess: null }); job.at++; }
+    } finally { img?.close(); }
+    drawJob(); drawFails();
+  }
+  rest = files.slice(job.at); const ok = job.ok, bad = fails.length; job = null; busy = false; lock?.release().catch(() => {});
+  drawJob(); drawFails(); toast(`${many(ok, 'Karte', 'Karten')} im Stapel${bad ? `, ${bad} nicht erkannt` : ''}`);
 }
 
 // ---------- Stapel (Serienscan) ----------
@@ -438,7 +497,9 @@ async function pick(b) {
       const list = raw.length ? (await sf.byForeignName(raw, 'de')).sort((x, y) => bestSimilarity(b.dataset.de, sf.printedName(y) ?? '') - bestSimilarity(b.dataset.de, sf.printedName(x) ?? '')) : [];
       prints = list[0] ? await sf.printsOf(list[0]) : []; lang = 'de';
     }
-    if (prints.length) { $('q').value = ''; $('hits').innerHTML = ''; found({ card: bestPrint(prints), prints, lang, exact: prints.length === 1 }); }
+    if (prints.length) {
+      $('q').value = ''; $('hits').innerHTML = ''; const r = { card: bestPrint(prints), prints, lang, exact: prints.length === 1 };
+      if (fix) { await stackAdd(r); fails = fails.filter(x => x !== fix); fix = null; drawFails(); toast(`${r.card.name} liegt im Stapel`); } else found(r); }
     else toast('Keine Karte gefunden. Schreibweise prüfen.');
   } catch (e) { toast(e.message); }
   b.disabled = false;
@@ -507,8 +568,14 @@ $('backup').onclick = backup; $('restore').onchange = e => { const f = e.target.
 $('cam').onclick = startCam; $('snap').onclick = () => readOnce(still(), frameRect());
 $('torch').onclick = async () => { const on = $('torch').ariaPressed !== 'true'; try { await stream.getVideoTracks()[0].applyConstraints({ advanced: [{ torch: on }] }); $('torch').ariaPressed = String(on); } catch { toast('Licht lässt sich nicht schalten.'); } };
 $('file').onchange = async e => {
-  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
-  try { const b = await createImageBitmap(f); await readOnce(b, ocr.centerRect(b.width, b.height)); } catch { toast('Dieses Bild lässt sich nicht öffnen.'); }
+  const list = [...e.target.files]; e.target.value = ''; if (list.length) await readPhotos(list);
+};
+$('jobstop').onclick = () => { if (job) { job.stop = true; job.note = 'Wird beendet'; drawJob(); } };
+$('fclear').onclick = () => { fails = []; rest = []; fix = null; drawFails(); };
+$('fretry').onclick = () => readPhotos(rest);
+$('flist').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  fix = fails[b.dataset.i]; drawFails(); $('q').value = fix.guess ?? ''; suggest(); $('q').focus();
 };
 $('commit').onclick = stackCommit;
 $('sclear').onclick = () => { const old = stack; stack = []; saveStack(); toast('Stapel verworfen', 'Rückgängig', () => { stack = [...old, ...stack]; saveStack(); }); };

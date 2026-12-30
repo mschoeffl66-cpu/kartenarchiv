@@ -90,3 +90,20 @@ export function parseFooter(text, setCodes) {
   }
   return out;
 }
+
+// Wählt zur Fußzeile die passende Edition. exact nur, wenn Set (oder Nummer samt Setgröße) die Karte eindeutig belegt.
+export function pickPrint(prints, f, sizeOf) {
+  const nr = s => String(s).replace(/^0+/, '').toLowerCase(), n = f.number && nr(f.number);
+  const set = f.set ? prints.filter(c => c.set === f.set) : [];
+  if (set.length) {
+    const same = n ? set.filter(c => nr(c.collector_number) === n) : [];
+    if (same.length === 1) return { card: same[0], exact: true };
+    if (set.length === 1) return { card: set[0], exact: true };
+    const tail = n ? set.filter(c => nr(c.collector_number).endsWith(n) || n.endsWith(nr(c.collector_number))) : []; // eine Ziffer verloren oder zu viel
+    return { card: tail[0] ?? set[0], exact: false };
+  }
+  if (f.set || !n) return { card: null, exact: false };
+  const same = prints.filter(c => nr(c.collector_number) === n), sized = f.total ? same.filter(c => sizeOf(c.set) === f.total) : [];
+  if (sized.length) return { card: sized[0], exact: sized.length === 1 };
+  return { card: f.total ? null : same[0] ?? null, exact: false };
+}

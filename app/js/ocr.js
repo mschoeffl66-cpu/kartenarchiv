@@ -36,6 +36,12 @@ export async function read(src, rect, name) {
   const { data } = await w.recognize(crop(src, rect, name));
   return data.text;
 }
+// Notlösung für Fotos ohne erkennbaren Kartenrand: ganzes Bild lesen
+export async function readAll(canvas) {
+  const w = await worker();
+  await w.setParameters({ tessedit_pageseg_mode: '11' });
+  return (await w.recognize(canvas)).data.text;
+}
 export const titleLines = t => t.split('\n').map(s => s.trim()).filter(s => (s.match(/\p{L}/gu) ?? []).length >= 3);
 export function centerRect(w, h, fill = 1) {
   const cw = Math.min(w, h * CARD) * fill, ch = cw / CARD;
