@@ -1,8 +1,8 @@
 # Kartenarchiv
 
-Web-App (PWA) zum Scannen, Archivieren und Bewerten von Magic-Karten. Ohne Konto, die Sammlung liegt auf dem Gerät.
+Web-App (PWA) zum Scannen, Archivieren und Bewerten von Magic-Karten. Die Sammlung liegt auf dem Gerät und mit Konto zusätzlich in der eigenen Datenbank.
 
-## Auf das Handy bringen (GitHub Pages, kostenlos)
+## Preisdaten und frühere Adresse (GitHub Pages, kostenlos)
 1. Repository anlegen und den Inhalt dieses Ordners in den Branch `main` laden (samt `.github`).
 2. *Settings → Pages → Source*: **GitHub Actions** wählen.
 3. *Actions → App veröffentlichen … → Run workflow*. Danach steht dort die Adresse.
@@ -25,8 +25,14 @@ Der Workflow lädt täglich die Cardmarket-Preisliste neu. In öffentlichen Repo
 ## Deckbauer
 `tools/decks.mjs` bereitet täglich veröffentlichte Listen auf: Turnierdecks der letzten 90 Tage aus [MTG_decklistcache](https://github.com/fbettega/MTG_decklistcache) (GPL-3.0) und Fertigdecks aus [magic-preconstructed-decks-data](https://github.com/taw/magic-preconstructed-decks-data). Spielernamen werden nicht übernommen. Die erzeugte Datei `decks.json` steht wie ihre Quelle unter GPL-3.0. Der Abgleich mit der Sammlung läuft auf dem Gerät (`app/js/suggest.js`).
 
-## Automatische Sicherung
-Optional sichert `app/js/cloud.js` Karten, Ordner, Decks und Stapel als `sicherung.json` in ein **privates** Repository. Nötig ist ein Fine-grained Token nur für dieses Repository mit *Contents: Read and write*. Es liegt nur auf dem Gerät. Öffentliche Repositories lehnt die App ab.
+## Betrieb (Vercel und Supabase)
+| Teil | Ort |
+|---|---|
+| App | Vercel, Projekt `kartenarchiv`. Jeder Stand auf `main` geht automatisch online, Einstellungen in `vercel.json` |
+| Preise und Decklisten | GitHub Actions erzeugt sie täglich und veröffentlicht sie über GitHub Pages. Vercel leitet `/data/` dorthin weiter, Pages muss also aktiv bleiben |
+| Konto und Sicherung | Supabase, Frankfurt. Schema in `supabase/migrations/`, öffentliche Angaben in `app/js/config.js` |
+
+Jede Sicherung ist eine Zeile in `snapshots` und nur für das eigene Konto sichtbar (RLS). `save_snapshot` speichert nur, wenn das Gerät den aktuellen Stand kennt; sonst fragt die App. In Supabase muss unter *Authentication → URL Configuration* die Adresse der App als Site URL stehen.
 
 ## Aufbau
 `app/js/decks.js` (Decks), `deckrules.js` (Regeln und Listen), `model.js` (Datenformat), `ui.js` (Oberfläche). Schrift: Alegreya, OFL.
